@@ -229,3 +229,16 @@ test('2FA : activation par code, puis login exige le code TOTP', async () => {
   }));
   assert.equal(withCode.status, 200, 'avec le bon code TOTP -> connexion');
 });
+
+// --- 10) CORS ferme : aucune origine etrangere n'obtient l'en-tete -------
+test('CORS : une requete d une autre origine n obtient pas Access-Control-Allow-Origin', async () => {
+  const res = await fetch(`${BASE}/products?q=clavier`, {
+    headers: { Origin: 'https://evil.example' },
+  });
+  assert.equal(res.status, 200);
+  // Par defaut (pas de liste blanche), aucun en-tete CORS n'est renvoye.
+  assert.equal(
+    res.headers.get('access-control-allow-origin'), null,
+    'aucun Access-Control-Allow-Origin ne doit etre renvoye a une origine etrangere'
+  );
+});

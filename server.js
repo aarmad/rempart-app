@@ -25,6 +25,10 @@ const TOTP_ENC_KEY = Buffer.from(
   process.env.TOTP_ENC_KEY || '0'.repeat(64), 'hex');
 const TOTP_WINDOW = 1; // tolerance d'horloge : +/- 1 pas de 30 s
 
+// CORS : liste blanche d'origines EXACTES. Vide par defaut = aucun en-tete CORS.
+const CORS_ALLOWED = (process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+
 // Politique de mot de passe : LONGUEUR minimale, aucune regle de complexite
 // (conforme aux recommandations modernes type NIST : longueur > complexite).
 const MIN_PASSWORD_LENGTH = 10;
@@ -91,6 +95,25 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   // Coupe les API puissantes dont l'app n'a pas besoin.
   res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=(), payment=()');
+  next();
+});
+
+// CORS ferme : aucun en-tete par defaut (l'app est servie par la meme origine).
+// Si une liste blanche est configuree, on autorise UNIQUEMENT les origines
+// exactes qui y figurent -- jamais '*', jamais l'origine reflechie, jamais 'null'.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && CORS_ALLOWED.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin); // origine exacte autorisee
+    res.setHeader('Vary', 'Origin');                      // le cache varie selon l'origine
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token');
+      return res.status(204).end();
+    }
+  }
+  // Origine inconnue (ou pas de liste blanche) : on ne pose AUCUN en-tete CORS.
   next();
 });
 

@@ -790,3 +790,26 @@ Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=()
 - `base-uri 'self'` : empeche un <base> injecte de detourner les URL relatives.
 - `form-action 'self'` : les formulaires n'envoient que vers notre origine.
 - `frame-ancestors 'none'` : personne ne peut mettre notre site dans une iframe.
+
+## CORS ferme
+
+Le front est servi par la MEME origine que l'API : l'app n'a pas besoin de CORS,
+donc elle n'envoie AUCUN en-tete CORS par defaut. Une liste blanche stricte est
+disponible (`CORS_ALLOWED_ORIGINS`) pour le cas ou un front d'une autre origine
+devrait appeler l'API.
+
+### Preuve (une autre origine n'obtient pas l'en-tete)
+
+```
+# par defaut (liste blanche vide)
+curl -D - http://localhost:8000/products?q=clavier -H "Origin: https://evil.example" | grep -i access-control
+# -> (aucun en-tete Access-Control-Allow-Origin)
+
+# avec CORS_ALLOWED_ORIGINS=https://front.example
+#   origine autorisee   -> Access-Control-Allow-Origin: https://front.example
+#   origine etrangere   -> (aucun en-tete)
+```
+
+Jamais `*`, jamais l'origine reflechie arbitrairement, jamais `null` : on ne
+renvoie l'en-tete QUE si l'origine figure exactement dans la liste blanche.
+Couvert par un test automatise (`test/security.test.js`).
