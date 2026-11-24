@@ -73,15 +73,24 @@ const ALLOWED_TYPES = [
                   b[2] === 0x4e && b[3] === 0x47 },
 ];
 
-// Content-Security-Policy (bonus) : meme simple, elle bloque les scripts inline
-// et les sources externes. script-src 'self' => un <script> injecte ou un
-// onerror=... ne s'execute pas, en 2e barriere apres l'echappement.
+// En-tetes de securite poses sur TOUTES les reponses.
 app.use((req, res, next) => {
+  // CSP : seules nos propres ressources sont autorisees ; scripts externes et
+  // inline interdits ; le site ne peut pas etre mis dans une iframe.
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    "img-src 'self' data:; object-src 'none'; base-uri 'self'; " +
+    "form-action 'self'; frame-ancestors 'none'"
   );
+  // Le navigateur respecte le type annonce, sans "deviner" (anti MIME-sniffing).
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // Clickjacking : complement de frame-ancestors pour les vieux navigateurs.
+  res.setHeader('X-Frame-Options', 'DENY');
+  // Ne fuite pas l'URL complete (chemin, query) vers les sites externes.
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Coupe les API puissantes dont l'app n'a pas besoin.
+  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=(), payment=()');
   next();
 });
 

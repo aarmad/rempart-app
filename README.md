@@ -754,3 +754,39 @@ doit parler a ce domaine QU'en HTTPS, pendant la duree `max-age`. Resultat : apr
 la 1re visite, meme si l'utilisateur tape `http://` ou clique un lien en clair, le
 navigateur passe en HTTPS **tout seul**, avant d'emettre quoi que ce soit. Ca ferme
 la fenetre du SSL-strip que la simple redirection serveur laisse ouverte.
+
+## En-tetes de securite
+
+Poses sur TOUTES les reponses (`server.js`), sans casser l'app (`npm test` reste vert).
+Preuve par `curl -I` :
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=()
+# via Caddy (HTTPS) s'ajoute : Strict-Transport-Security: max-age=31536000; includeSubDomains
+```
+
+| En-tete | Role |
+| --- | --- |
+| `Content-Security-Policy` | d'ou le navigateur peut charger scripts, styles, images, etc. |
+| `X-Content-Type-Options: nosniff` | interdit au navigateur de "deviner" un type MIME |
+| `X-Frame-Options: DENY` | pas d'iframe (anti-clickjacking, complement de frame-ancestors) |
+| `Referrer-Policy` | ne fuite pas l'URL complete vers les sites externes |
+| `Permissions-Policy` | coupe geolocalisation, camera, micro, paiement (non utilises) |
+
+### Lecture de la CSP : qu'autorise-t-elle, que bloque-t-elle ?
+
+- `default-src 'self'` : par defaut, seules nos propres ressources (meme origine)
+  sont chargeables. Tout le reste est bloque par defaut.
+- `script-src 'self'` : autorise les scripts de notre origine ; bloque tout
+  script externe ET tout script inline. C'est la 2e barriere anti-XSS.
+- `style-src 'self' 'unsafe-inline'` : autorise nos styles et les styles inline.
+- `img-src 'self' data:` : images de notre origine + images data: (QR 2FA) ;
+  bloque les images externes.
+- `object-src 'none'` : bloque <object>/<embed> (plugins).
+- `base-uri 'self'` : empeche un <base> injecte de detourner les URL relatives.
+- `form-action 'self'` : les formulaires n'envoient que vers notre origine.
+- `frame-ancestors 'none'` : personne ne peut mettre notre site dans une iframe.
