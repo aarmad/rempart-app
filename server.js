@@ -9,6 +9,7 @@ const { Pool } = require('pg');
 
 const app = express();
 app.disable('x-powered-by');          // ne pas divulguer le moteur (Express)
+app.set('trust proxy', 1);            // vraie IP client via X-Forwarded-For (Caddy)
 app.use(express.json());
 app.use(express.urlencoded({ extended: false })); // formulaires HTML
 const port = process.env.PORT || 8000;
@@ -140,6 +141,58 @@ app.use((req, res, next) => {
   if (!cookieToken || !sent || !safeEqualStr(cookieToken, sent)) {
     return res.status(403).json({ ok: false, error: 'jeton CSRF manquant ou invalide' });
   }
+  next();
+});
+
+// ========================================================================
+//  JOURNAL DE SECURITE (A09) : connexions echouees, refus 403, actions admin.
+//  Jamais de mot de passe, de jeton/cookie ni de corps de requete.
+//  L'e-mail est MASQUE (donnee personnelle reduite au minimum utile).
+// ========================================================================
+const recentLoginFails = new Map(); // ip -> [timestamps] (fenetre glissante 60s)
+
+function maskEmail(value) {
+  const e = String(value || '');
+  const at = e.indexOf('@');
+  if (at < 1) return e ? '***' : '';
+  return e[0] + '***' + e.slice(at); // ex. "a***@rempart.local"
+}
+
+// Une ligne JSON structuree sur stdout (collectee par Docker / un agregateur).
+function logSecurity(event, fields) {
+  console.log(JSON.stringify({
+    ts: new Date().toISOString(), log: 'security', event, ...fields,
+  }));
+}
+
+app.use((req, res, next) => {
+  const reqPath = req.path; // capture AVANT tout routage monte (/admin le tronque)
+  res.on('finish', () => {
+    const base = { ip: req.ip, method: req.method, path: reqPath, status: res.statusCode };
+    const userId = req.user && req.user.id;
+
+    if (req.method === 'POST' && reqPath === '/login' &&
+        (res.statusCode === 401 || res.statusCode === 429)) {
+      // Connexion echouee (mauvais identifiants) OU bloquee (trop de tentatives).
+      // E-mail MASQUE, jamais le mot de passe.
+      const outcome = res.statusCode === 429 ? 'rate_limited' : 'invalid';
+      logSecurity('login_failed', { ...base, outcome, email: maskEmail(req.body && req.body.email) });
+      // Alerte : 10 echecs en 60 s depuis la meme IP (une fois au franchissement).
+      const now = Date.now();
+      const arr = (recentLoginFails.get(req.ip) || []).filter((t) => now - t < 60000);
+      arr.push(now);
+      recentLoginFails.set(req.ip, arr);
+      if (arr.length === 10) {
+        logSecurity('login_alert', { ...base, alert: '10 echecs de connexion en 60s' });
+      }
+    } else if (res.statusCode === 403) {
+      // Refus d'acces (role, IDOR, CSRF, origine...).
+      logSecurity('access_denied', { ...base, ...(userId ? { userId } : {}) });
+    } else if (reqPath.startsWith('/admin') && res.statusCode < 400) {
+      // Action admin reussie.
+      logSecurity('admin_action', { ...base, ...(userId ? { userId } : {}) });
+    }
+  });
   next();
 });
 
@@ -666,11 +719,11 @@ app.use('/admin', async (req, res, next) => {
     if (!user) {
       return res.status(401).json({ ok: false, error: 'authentification requise' });
     }
+    req.user = user; // attache tot : le journal sait qui a ete refuse ou a agi
     if (user.role !== 'admin') {
       // Un simple utilisateur est REFUSE par le serveur (403), pas juste masque.
       return res.status(403).json({ ok: false, error: 'acces refuse : role admin requis' });
     }
-    req.user = user;
     next();
   } catch (err) { next(err); }
 });

@@ -891,3 +891,31 @@ Limite : le lockfile protege contre la **substitution** et les versions connues
 compromises, mais si on **ajoute** sciemment un paquet typosquatte (bonne
 orthographe du nom pirate), il entre normalement. La relecture humaine du nom et
 l'audit restent necessaires.
+
+## Journal de securite (A09)
+
+Un middleware journalise trois types d'evenements, en JSON structure sur stdout
+(collecte par Docker / un agregateur). Jamais de mot de passe, de jeton/cookie ni
+de corps de requete ; l'e-mail est MASQUE.
+
+| Evenement | Quand | Champs |
+| --- | --- | --- |
+| `login_failed` | `POST /login` -> 401 (mauvais identifiants) ou 429 (bloque) | ip, email masque, outcome |
+| `access_denied` | toute reponse 403 (role, IDOR, CSRF, origine) | ip, path, userId si connu |
+| `admin_action` | acces reussi a `/admin*` | ip, path, userId |
+| `login_alert` | 10 echecs de connexion en 60 s depuis une IP | ip, alert |
+
+### Exemple de ligne, et ce qui en est exclu
+
+```json
+{"ts":"2026-12-16T14:17:36.791Z","log":"security","event":"login_failed",
+ "ip":"::ffff:172.23.0.1","method":"POST","path":"/login","status":401,
+ "outcome":"invalid","email":"b***@test.local"}
+```
+
+Mis dedans (utile pour l'enquete) : horodatage, type d'evenement, IP source,
+methode + route, code de statut, issue, et l'e-mail **masque** (`b***@domaine`).
+
+Exclu (jamais journalise) : le **mot de passe**, le **jeton de session / cookie**,
+le **corps** de la requete, et l'e-mail **en clair** (donnee personnelle reduite au
+strict utile). Un vol du journal ne donne donc ni identifiant complet ni secret.
