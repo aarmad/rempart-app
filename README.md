@@ -919,3 +919,44 @@ methode + route, code de statut, issue, et l'e-mail **masque** (`b***@domaine`).
 Exclu (jamais journalise) : le **mot de passe**, le **jeton de session / cookie**,
 le **corps** de la requete, et l'e-mail **en clair** (donnee personnelle reduite au
 strict utile). Un vol du journal ne donne donc ni identifiant complet ni secret.
+
+## Ferme en cas de panne (A10 - fail securely)
+
+Quand une verification echoue ou plante, l'app REFUSE ; elle ne laisse jamais
+passer par defaut.
+
+- **Controle d'acces** : chaque garde (`/admin`, proprietaire des notes, 2FA) fait
+  ses lectures en base dans un `try` dont le `catch` fait `next(err)`. Si la base
+  est injoignable, la verification plante -> refus, jamais acces.
+- **Exceptions** : attrapees par le gestionnaire d'erreur global, journalisees
+  (avec un `errorId`), et l'utilisateur ne voit qu'un **message generique**.
+- **Pas de crash** : `pool.on('error')` + `connectionTimeoutMillis` -> une base
+  coupee fait echouer vite les requetes au lieu de crasher le process.
+
+### Preuve : base coupee, la route reste fermee
+
+```
+# base UP
+GET /admin (session admin)  -> 200 {"ok":true,"section":"admin",...}
+
+# docker compose stop db  (la base est coupee)
+GET /admin (meme session admin valide) -> 500 {"ok":false,"error":"Une erreur est survenue...","errorId":"..."}
+GET /notes/1                            -> 500 {"ok":false,...}
+GET /                                   -> 200   (l'app n'a pas crashe)
+```
+
+La session admin est pourtant valide en memoire : c'est bien la **verification qui
+plante** (lecture du role en base) qui ferme la route, pas l'authentification.
+
+### L'endroit qui "echouait ouvert", et ce que j'ai change
+
+Dans `POST /2fa/confirm`, la suppression des anciens codes de secours etait ecrite
+`...DELETE... .catch(() => {})` : l'echec etait **avale**, et le flux continuait en
+generant de NOUVEAUX codes alors que les ANCIENS restaient valides (le compte DB
+n'avait meme pas le droit DELETE : l'operation echouait en silence depuis le debut).
+
+Change : l'activation, la suppression des anciens codes et l'insertion des nouveaux
+sont desormais dans une **transaction** (`BEGIN/COMMIT`, `ROLLBACK` sur erreur). Si
+une seule etape plante, TOUT est annule et l'app refuse (message generique) -- rien
+a moitie fait, aucun code perime laisse actif. (Et le compte DB a recu le droit
+DELETE, besoin legitime de l'operation.)

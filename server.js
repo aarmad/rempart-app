@@ -308,6 +308,16 @@ function escapeHtml(value) {
 // pas avec le superutilisateur de la base.
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 3000, // echoue vite si la base est injoignable
+});
+// FERME EN CAS DE PANNE : une erreur de connexion (base coupee) ne doit PAS
+// crasher le process. On la journalise ; les requetes en cours echouent et sont
+// transformees en refus generique par le gestionnaire d'erreur global.
+pool.on('error', (err) => {
+  console.error(JSON.stringify({
+    ts: new Date().toISOString(), log: 'security', event: 'db_pool_error',
+    message: err.message,
+  }));
 });
 
 // Page de garde
@@ -874,19 +884,32 @@ app.post('/2fa/confirm', async (req, res, next) => {
     if (!verifyTotp(secretB32, code)) {
       return res.status(400).json({ ok: false, error: 'code invalide' });
     }
-    await pool.query('UPDATE user_totp SET enabled = true WHERE user_id = $1', [user.id]);
 
     // Codes de secours : generes une fois, HACHES (bcrypt) en base, montres ici.
-    await pool.query('DELETE FROM backup_codes WHERE user_id = $1', [user.id]).catch(() => {});
-    const codes = [];
-    for (let i = 0; i < 8; i++) {
-      const plain = crypto.randomBytes(5).toString('hex'); // 10 caracteres
-      codes.push(plain);
-      await pool.query(
-        'INSERT INTO backup_codes (user_id, code_hash) VALUES ($1, $2)',
-        [user.id, await bcrypt.hash(plain, BCRYPT_ROUNDS)]
-      );
+    const codes = Array.from({ length: 8 }, () => crypto.randomBytes(5).toString('hex'));
+    const hashes = await Promise.all(codes.map((c) => bcrypt.hash(c, BCRYPT_ROUNDS)));
+
+    // FERME EN CAS DE PANNE : activer la 2FA, supprimer les anciens codes et
+    // inserer les nouveaux doivent reussir ENSEMBLE. Une transaction garantit que
+    // si une seule etape plante, TOUT est annule (ROLLBACK) et on refuse.
+    // (Avant : un .catch(() => {}) avalait l'echec du DELETE -> les anciens codes
+    // survivaient a cote des nouveaux. C'etait un "echoue ouvert".)
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE user_totp SET enabled = true WHERE user_id = $1', [user.id]);
+      await client.query('DELETE FROM backup_codes WHERE user_id = $1', [user.id]);
+      for (const h of hashes) {
+        await client.query('INSERT INTO backup_codes (user_id, code_hash) VALUES ($1, $2)', [user.id, h]);
+      }
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr; // -> catch du handler -> refus generique ; rien n'est a moitie fait
+    } finally {
+      client.release();
     }
+
     res.json({ ok: true, enabled: true, backup_codes: codes,
       note: 'Garde ces codes de secours en lieu sur : ils ne seront plus jamais affiches.' });
   } catch (err) { next(err); }

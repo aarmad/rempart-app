@@ -29,7 +29,9 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
 
   -- 2FA : secret TOTP (chiffre) et codes de secours (haches).
   GRANT SELECT, INSERT, UPDATE ON user_totp TO ${APP_DB_USER};
-  GRANT SELECT, INSERT, UPDATE ON backup_codes TO ${APP_DB_USER};
+  -- DELETE sur backup_codes : necessaire pour remplacer les anciens codes
+  -- lors d'une re-activation de la 2FA (sinon l'operation echoue -> refus).
+  GRANT SELECT, INSERT, UPDATE, DELETE ON backup_codes TO ${APP_DB_USER};
   GRANT USAGE, SELECT ON SEQUENCE backup_codes_id_seq TO ${APP_DB_USER};
 EOSQL
 
