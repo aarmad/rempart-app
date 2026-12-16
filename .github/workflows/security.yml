@@ -1,0 +1,58 @@
+name: Security pipeline
+
+# Declenche a CHAQUE push et a CHAQUE pull request.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # 1) Audit des dependances npm : bloque sur une vulnerabilite high/critical.
+  deps-audit:
+    name: Audit des dependances (npm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Genere un lockfile pour que npm audit ait l'arbre complet.
+      - run: npm install --package-lock-only
+      # Echoue (bloque) a partir du niveau "high".
+      - run: npm audit --audit-level=high
+
+  # 2) Semgrep : analyse statique du code (SAST) + motifs de secrets.
+  semgrep:
+    name: Analyse statique (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      # --error : sort en echec (bloque) des qu'une regle trouve quelque chose.
+      # Exception documentee : raw-html-format est un faux positif ici, la sortie
+      # HTML de /search est deja echappee par escapeHtml() (XSS couvert par la CSP
+      # et un test automatise).
+      - run: >
+          semgrep scan
+          --config p/javascript --config p/secrets
+          --exclude-rule javascript.express.security.injection.raw-html-format.raw-html-format
+          --error --verbose
+
+  # 3) gitleaks : detection de secrets commites (code + historique git).
+  gitleaks:
+    name: Detection de secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tout l'historique, pour scanner les commits passes
+      - name: Installer gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
+            | tar -xz gitleaks
+          sudo install gitleaks /usr/local/bin/
+      # detect sort en echec (bloque) si un secret est trouve.
+      - run: gitleaks detect --source . --redact --verbose

@@ -1,0 +1,17 @@
+title = "rempart-app - configuration gitleaks"
+
+# On garde toutes les regles par defaut de gitleaks...
+[extend]
+useDefault = true
+
+# ...et on declare des exceptions pour les FAUX POSITIFS connus.
+# Ce ne sont jamais de vrais secrets : les vrais secrets vivent dans .env,
+# qui est ignore par git (voir .gitignore).
+[allowlist]
+description = "Valeurs de demo / placeholders (tests et .env.example), jamais de vrais secrets."
+paths = [
+  # .env.example ne contient que des valeurs d'exemple a remplacer.
+  '''\.env\.example$''',
+  # La suite de tests utilise des mots de passe de demonstration en dur.
+  '''^test/security\.test\.js$''',
+]

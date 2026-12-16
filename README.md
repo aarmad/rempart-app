@@ -813,3 +813,35 @@ curl -D - http://localhost:8000/products?q=clavier -H "Origin: https://evil.exam
 Jamais `*`, jamais l'origine reflechie arbitrairement, jamais `null` : on ne
 renvoie l'en-tete QUE si l'origine figure exactement dans la liste blanche.
 Couvert par un test automatise (`test/security.test.js`).
+
+## Pipeline de securite (GitHub Actions)
+
+Workflow `.github/workflows/security.yml`, declenche a CHAQUE push et pull request.
+Trois controles, chacun bloquant :
+
+| Job | Outil | Bloque sur |
+| --- | --- | --- |
+| Audit des dependances | `npm audit --audit-level=high` | vulnerabilite de dependance high/critical |
+| Analyse statique | Semgrep (`p/javascript`, `p/secrets`) | motifs dangereux dans le code (injection, crypto, etc.) |
+| Secrets | gitleaks | secret commite (code + historique git) |
+
+Exceptions documentees (faux positifs deja mitiges), pour garder un run vert honnete :
+- `// nosemgrep` sur le CORS (reflet uniquement si l'origine est en liste blanche)
+  et sur `path.join` de `/files/:id` (id valide par regex stricte) ;
+- regle Semgrep `raw-html-format` exclue (la sortie de `/search` est echappee par
+  `escapeHtml`, XSS couvert par la CSP et un test) ;
+- `.gitleaks.toml` met en allowlist `.env.example` (placeholders) et le fichier de
+  tests (mots de passe de demo). Les vrais secrets sont dans `.env` (ignore par git).
+
+### Ce que le pipeline bloque, et ce qui passe encore
+
+Bloque : vulns de dependances high/critical, secrets commites, et les motifs de
+code couverts par les regles Semgrep (eval, injection SQL non parametree, crypto
+faible, secrets en dur...).
+
+Passe encore (limites assumees) : les vulns de dependances low/moderate (seuil
+regle sur high) ; les failles non couvertes par une regle Semgrep (SAST statique,
+faux negatifs possibles) ; les secrets sans format reconnu par gitleaks ; et
+surtout les failles de LOGIQUE / d'autorisation (IDOR, controle d'acces, CSRF) que
+seuls les tests applicatifs attrapent. Le pipeline complete la revue humaine et les
+tests, il ne les remplace pas.

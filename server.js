@@ -104,6 +104,8 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && CORS_ALLOWED.includes(origin)) {
+    // Faux positif Semgrep : on ne reflete QUE si origin est dans la liste blanche.
+    // nosemgrep
     res.setHeader('Access-Control-Allow-Origin', origin); // origine exacte autorisee
     res.setHeader('Vary', 'Origin');                      // le cache varie selon l'origine
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -228,13 +230,14 @@ function verifyTotp(secretB32, token) {
 // Chiffre / dechiffre le secret TOTP (AES-256-GCM) : jamais en clair en base.
 function encryptSecret(plain) {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', TOTP_ENC_KEY, iv);
+  // authTagLength fixe a 16 octets : on verifie un tag de pleine longueur.
+  const c = crypto.createCipheriv('aes-256-gcm', TOTP_ENC_KEY, iv, { authTagLength: 16 });
   const enc = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
   return [iv.toString('hex'), c.getAuthTag().toString('hex'), enc.toString('hex')].join(':');
 }
 function decryptSecret(stored) {
   const [ivH, tagH, dataH] = stored.split(':');
-  const d = crypto.createDecipheriv('aes-256-gcm', TOTP_ENC_KEY, Buffer.from(ivH, 'hex'));
+  const d = crypto.createDecipheriv('aes-256-gcm', TOTP_ENC_KEY, Buffer.from(ivH, 'hex'), { authTagLength: 16 });
   d.setAuthTag(Buffer.from(tagH, 'hex'));
   return Buffer.concat([d.update(Buffer.from(dataH, 'hex')), d.final()]).toString('utf8');
 }
@@ -416,6 +419,8 @@ app.get('/files/:id', (req, res) => {
   const id = req.params.id;
   // Nom strict (anti path traversal) : 32 hex + .jpg/.png, rien d'autre.
   if (!/^[a-f0-9]{32}\.(jpg|png)$/.test(id)) return res.status(400).end();
+  // id valide par la regex stricte ci-dessus (32 hex + .jpg/.png) : pas de traversal.
+  // nosemgrep
   const full = path.join(UPLOAD_DIR, id);
   if (!fs.existsSync(full)) return res.status(404).end();
 
