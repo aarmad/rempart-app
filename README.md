@@ -845,3 +845,49 @@ faux negatifs possibles) ; les secrets sans format reconnu par gitleaks ; et
 surtout les failles de LOGIQUE / d'autorisation (IDOR, controle d'acces, CSRF) que
 seuls les tests applicatifs attrapent. Le pipeline complete la revue humaine et les
 tests, il ne les remplace pas.
+
+## Dependances saines (chaine d'approvisionnement)
+
+- **Audit** : `npm audit` -> **0 vulnerabilite** (tous niveaux). Le pipeline CI
+  bloque a partir de `high` (`npm audit --audit-level=high`).
+- **Exceptions** : aucune actuellement. Si une vuln high/critical sans correctif
+  apparaissait, elle serait justifiee ICI (paquet, avis, pourquoi acceptee,
+  mitigation, date de revue).
+- **Lockfile commite** : `package-lock.json` est versionne, avec 116 hashes
+  d'integrite (`"integrity"`), et les versions sont **epinglees exactes** dans
+  `package.json` (plus de `^`) :
+
+  | Paquet | Version |
+  | --- | --- |
+  | bcryptjs | 2.4.3 |
+  | express | 4.22.3 |
+  | multer | 2.5.0 |
+  | pg | 8.23.1 |
+  | qrcode | 1.5.4 |
+
+Installer en CI avec `npm ci` (respecte le lockfile a l'octet pres) plutot que
+`npm install`.
+
+### Qu'est-ce qu'un paquet typosquatte, et qu'est-ce qui en protege ici ?
+
+Un paquet **typosquatte** est un paquet malveillant publie sous un nom tres proche
+d'un vrai (ex. `expresss`, `crossenv` au lieu de `cross-env`, `lodahs` au lieu de
+`lodash`). Un developpeur qui fait une faute de frappe dans `npm install` tire le
+paquet pirate, qui execute du code (vol de secrets, backdoor) a l'installation.
+
+Ce qui en protege ici :
+- **Le lockfile + ses hashes d'integrite** : chaque dependance est epinglee a une
+  version ET a un hash `sha512`. `npm ci` **refuse** d'installer un paquet dont le
+  contenu ne correspond pas au hash -> on ne peut pas substituer un paquet pirate
+  a la place d'une dependance attendue.
+- **Les versions exactes** (pas de `^`) : pas de resolution surprise vers une
+  version plus recente compromise.
+- **L'audit en CI** : un paquet malveillant connu (ou une dependance vulnerable)
+  fait echouer le pipeline avant la fusion.
+- **Une liste de dependances courte et nommee explicitement** : on relit les 5
+  noms, pas de faute de frappe qui passe inapercue.
+
+Limite : le lockfile protege contre la **substitution** et les versions connues
+compromises, mais si on **ajoute** sciemment un paquet typosquatte (bonne
+orthographe du nom pirate), il entre normalement. La relecture humaine du nom et
+l'audit restent necessaires.
