@@ -15,3 +15,7 @@ uploads/
 
 # Certificats TLS locaux (mkcert) : cles privees, jamais commitees
 certs/*.pem
+
+# Cookie-jars curl de test (tokens de session) : jamais dans le depot
+*.txt
+!requirements*.txt
