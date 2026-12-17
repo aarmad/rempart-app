@@ -201,10 +201,14 @@ test('2FA : activation par code, puis login exige le code TOTP', async () => {
   }));
   const cookie = firstCookie(reg);
 
-  // Page d'activation : on recupere le secret affiche (comme un scan de QR).
-  const html = await fetch(`${BASE}/2fa/setup`, { headers: { Cookie: cookie } }).then((r) => r.text());
+  // GET /2fa/setup est en LECTURE SEULE : il ne doit PAS creer de secret.
+  const getHtml = await fetch(`${BASE}/2fa/setup`, { headers: { Cookie: cookie } }).then((r) => r.text());
+  assert.ok(!/<code>[A-Z2-7]+<\/code>/.test(getHtml), 'un GET ne doit pas generer de secret TOTP');
+
+  // Demarrage de l'activation par POST protege CSRF : on recupere le secret affiche (scan du QR).
+  const html = await fetch(`${BASE}/2fa/setup`, mut({ method: 'POST' }, cookie)).then((r) => r.text());
   const secret = (html.match(/<code>([A-Z2-7]+)<\/code>/) || [])[1];
-  assert.ok(secret, 'un secret TOTP doit etre propose');
+  assert.ok(secret, 'un secret TOTP doit etre propose apres POST /2fa/setup');
 
   // Confirmation avec un premier code valide.
   const confirm = await fetch(`${BASE}/2fa/confirm`, mut({

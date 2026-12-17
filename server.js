@@ -827,26 +827,12 @@ app.put('/notes/:id', async (req, res, next) => {
 //  2FA TOTP : activation par QR code, confirmee par un premier code.
 // ========================================================================
 
-// Page d'activation : genere un secret (en attente), affiche le QR a scanner.
-app.get('/2fa/setup', async (req, res, next) => {
-  try {
-    const user = await loadUser(req);
-    if (!user) return res.redirect(303, '/account');
-    const csrf = ensureCsrf(req, res);
-
-    // Nouveau secret aleatoire (20 octets) -> base32 pour les applis d'authentif.
-    const secretB32 = base32Encode(crypto.randomBytes(20));
-    // Stocke CHIFFRE, en attente de confirmation (enabled=false).
-    await pool.query(
-      `INSERT INTO user_totp (user_id, secret_enc, enabled) VALUES ($1, $2, false)
-       ON CONFLICT (user_id) DO UPDATE SET secret_enc = $2, enabled = false`,
-      [user.id, encryptSecret(secretB32)]
-    );
-    const label = encodeURIComponent(`Rempart:${user.email}`);
-    const otpauth = `otpauth://totp/${label}?secret=${secretB32}&issuer=Rempart&period=30&digits=6`;
-    const qr = await QRCode.toDataURL(otpauth);
-
-    res.type('html').send(`<!doctype html>
+// Construit la page d'activation 2FA (QR + formulaire de confirmation protege CSRF).
+async function totpSetupPage(user, secretB32, csrf) {
+  const label = encodeURIComponent(`Rempart:${user.email}`);
+  const otpauth = `otpauth://totp/${label}?secret=${secretB32}&issuer=Rempart&period=30&digits=6`;
+  const qr = await QRCode.toDataURL(otpauth);
+  return `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Activer la 2FA - Rempart</title>
@@ -865,7 +851,72 @@ input{padding:.4rem;margin:.3rem 0}</style></head>
     <input name="code" inputmode="numeric" placeholder="123456" required>
     <button>Confirmer</button>
   </form>
-</body></html>`);
+</body></html>`;
+}
+
+// Petite page HTML (etats "deja active" / "demarrer l'activation").
+function totpSimplePage(title, bodyHtml) {
+  return `<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)} - Rempart</title>
+<style>body{font:16px system-ui,sans-serif;background:#0f1222;color:#e8e8f0;
+margin:0;padding:2rem}a{color:#ff9a62}button{padding:.4rem .8rem}</style></head>
+<body><p><a href="/account">&larr; Compte</a></p>${bodyHtml}</body></html>`;
+}
+
+// GET /2fa/setup : page SURE, en LECTURE SEULE. N'ecrit RIEN et ne touche jamais un
+// facteur actif. Un GET doit etre sans effet de bord : un site tiers ne peut donc plus
+// desactiver/remplacer la 2FA en faisant naviguer la victime ici (correctif audit C1).
+app.get('/2fa/setup', async (req, res, next) => {
+  try {
+    const user = await loadUser(req);
+    if (!user) return res.redirect(303, '/account');
+    const csrf = ensureCsrf(req, res);
+    const row = (await pool.query(
+      'SELECT secret_enc, enabled FROM user_totp WHERE user_id = $1', [user.id])).rows[0];
+
+    // Deja active : on ne regenere RIEN (un GET ne doit jamais desactiver la 2FA).
+    if (row && row.enabled) {
+      return res.type('html').send(totpSimplePage('2FA active',
+        '<h1>Double authentification active</h1><p>La 2FA est deja activee sur ce compte.</p>'));
+    }
+    // Activation deja commencee : reafficher le QR du secret EXISTANT (pas de nouveau secret).
+    if (row && !row.enabled) {
+      return res.type('html').send(await totpSetupPage(user, decryptSecret(row.secret_enc), csrf));
+    }
+    // Aucun secret : proposer de DEMARRER l'activation via un POST protege par CSRF.
+    return res.type('html').send(totpSimplePage('Activer la 2FA',
+      `<h1>Activer la double authentification</h1>
+       <p>Genere un secret, puis scanne le QR code.</p>
+       <form method="post" action="/2fa/setup">
+         <input type="hidden" name="_csrf" value="${csrf}">
+         <button>Demarrer l'activation</button>
+       </form>`));
+  } catch (err) { next(err); }
+});
+
+// POST /2fa/setup : DEMARRE / REGENERE le secret en attente. Methode MODIFIANTE -> passe
+// par le controle CSRF (double-submit). Refuse si la 2FA est deja active : on ne remplace
+// jamais un facteur actif sans desactivation explicite.
+app.post('/2fa/setup', async (req, res, next) => {
+  try {
+    const user = await loadUser(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'authentification requise' });
+    const existing = (await pool.query(
+      'SELECT enabled FROM user_totp WHERE user_id = $1', [user.id])).rows[0];
+    if (existing && existing.enabled) {
+      return res.status(409).json({ ok: false, error: '2FA deja active' });
+    }
+    // Nouveau secret aleatoire (20 octets) -> base32, stocke CHIFFRE, enabled=false.
+    const secretB32 = base32Encode(crypto.randomBytes(20));
+    await pool.query(
+      `INSERT INTO user_totp (user_id, secret_enc, enabled) VALUES ($1, $2, false)
+       ON CONFLICT (user_id) DO UPDATE SET secret_enc = $2, enabled = false`,
+      [user.id, encryptSecret(secretB32)]
+    );
+    const csrf = ensureCsrf(req, res);
+    res.type('html').send(await totpSetupPage(user, secretB32, csrf));
   } catch (err) { next(err); }
 });
 
